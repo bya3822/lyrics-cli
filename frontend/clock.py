@@ -113,7 +113,7 @@ class PlaybackClock:
 
 
 def get_lyrics(title, artist):
-    cmd = [str(BINARY), str(title), str(artist)] if BINARY.exists() else ["go", "run", ".", str(title), str(artist)]
+    cmd = [str(BINARY), str(title), str(artist)] if BINARY.is_file() else ["go", "run", ".", str(title), str(artist)]
     try:
         process = subprocess.run(
             cmd,

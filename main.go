@@ -18,7 +18,7 @@ import (
 
 const (
 	appName    = "lyrics-cli"
-	appVersion = "0.1.0"
+	appVersion = "1.1.0"
 	baseURL    = "https://lrclib.net"
 )
 
