@@ -181,6 +181,19 @@ def interface(stdscr, initial_data, initial_query=None):
     status_note = ""
     lyrics_index = initial_data.get("index", 0) if initial_data else 0
     lyrics_query = initial_query
+    lyrics_cache = {}
+
+    def cache_from(fetched):
+        # precarga: el backend ya trae las primeras 10 candidatas en la respuesta
+        if fetched and fetched.get("candidates"):
+            lyrics_cache.clear()
+            for cand in fetched["candidates"]:
+                lyrics_cache[cand.get("index", 0)] = cand
+        elif fetched:
+            lyrics_cache.clear()
+            lyrics_cache[fetched.get("index", 0)] = fetched
+
+    cache_from(initial_data)
 
     if auto_mode:
         meta = get_metadata()
@@ -195,6 +208,7 @@ def interface(stdscr, initial_data, initial_query=None):
             if fetched:
                 data = fetched
                 lyrics_index = fetched.get("index", 0)
+                cache_from(fetched)
                 clock.on_track_change(get_status(), get_position())
             else:
                 data = {
@@ -212,6 +226,7 @@ def interface(stdscr, initial_data, initial_query=None):
                 return
             lyrics_query = (q_t, q_a)
             lyrics_index = data.get("index", 0)
+            cache_from(data)
 
     def change_lyrics(delta):
         nonlocal data, lyrics_index, status_note
@@ -220,10 +235,17 @@ def interface(stdscr, initial_data, initial_query=None):
         new_index = lyrics_index + delta
         if new_index < 0:
             return
+        if new_index in lyrics_cache:
+            data = lyrics_cache[new_index]
+            lyrics_index = new_index
+            status_note = ""
+            clock.reset_offset()
+            return
         fetched, err = get_lyrics(lyrics_query[0], lyrics_query[1], new_index)
         if fetched is not None:
             data = fetched
             lyrics_index = new_index
+            lyrics_cache[new_index] = fetched
             status_note = ""
             # el reloj sigue corriendo: no reiniciar la posicion al cambiar de letra
             clock.reset_offset()
@@ -253,6 +275,7 @@ def interface(stdscr, initial_data, initial_query=None):
                 if fetched:
                     data = fetched
                     lyrics_index = fetched.get("index", 0)
+                    cache_from(fetched)
                 else:
                     data = {
                         "title": clean_t,
@@ -261,6 +284,7 @@ def interface(stdscr, initial_data, initial_query=None):
                         "lyrics": []
                     }
                     lyrics_index = 0
+                    lyrics_cache.clear()
                     status_note = f"Sin letra en LRCLIB ({err})"
                 clock.on_track_change(status, player_pos)
 
@@ -288,6 +312,7 @@ def interface(stdscr, initial_data, initial_query=None):
             last_track = None
             last_meta_check = 0.0
             lyrics_index = 0
+            lyrics_cache.clear()
             clock.reset_offset()
         elif key in (ord("s"), ord("S")):
             new_data, q_t, q_a = search_song(stdscr)
@@ -296,6 +321,7 @@ def interface(stdscr, initial_data, initial_query=None):
                 data = new_data
                 lyrics_query = (q_t, q_a)
                 lyrics_index = new_data.get("index", 0)
+                cache_from(new_data)
                 status_note = ""
                 clock.reset_to_zero(status)
                 clock.reset_offset()
