@@ -112,8 +112,8 @@ class PlaybackClock:
         return max(0.0, self.raw_position() + self.offset)
 
 
-def get_lyrics(title, artist):
-    cmd = [str(BINARY), str(title), str(artist)] if BINARY.is_file() else ["go", "run", ".", str(title), str(artist)]
+def get_lyrics(title, artist, index=0):
+    cmd = [str(BINARY), str(title), str(artist), str(index)] if BINARY.is_file() else ["go", "run", ".", str(title), str(artist), str(index)]
     try:
         process = subprocess.run(
             cmd,
@@ -136,12 +136,15 @@ def get_lyrics(title, artist):
         return None, f"Error decodificando JSON: {error}"
 
 
-def fetch_auto_lyrics(raw_title, raw_artist):
+def fetch_auto_lyrics(raw_title, raw_artist, index=0):
     clean_t, clean_a = clean_metadata(raw_title, raw_artist)
-    fetched, err = get_lyrics(clean_t, clean_a)
-    if fetched is None and clean_a:
-        fetched, err = get_lyrics(clean_t, "")
-    return fetched, err, clean_t, clean_a
+    fetched, err = get_lyrics(clean_t, clean_a, index)
+    used_t, used_a = clean_t, clean_a
+    if fetched is None and clean_a and index == 0:
+        fetched, err = get_lyrics(clean_t, "", 0)
+        if fetched is not None:
+            used_t, used_a = clean_t, ""
+    return fetched, err, used_t, used_a
 
 
 def find_lyric_index(lyrics, position):

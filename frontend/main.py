@@ -79,14 +79,14 @@ def search_song(stdscr):
     while True:
         title = prompt(stdscr, "", "Canción: ")
         if not title:
-            return None
+            return None, "", ""
 
         artist = prompt(stdscr, f"Canción: {title}", "Artista: ")
         show_message(stdscr, f"Buscando: {title} {artist}...")
         data, error = get_lyrics(title, artist)
 
         if data is not None:
-            return data
+            return data, title, artist
 
         show_message(stdscr, f"{error} (pulsa una tecla)", wait=True)
 
@@ -117,6 +117,9 @@ def draw_lyrics(stdscr, data, clock, status, auto_mode, status_note=""):
 
     mode_tag = "[AUTO]" if auto_mode else "[MANUAL]"
     header = f"{mode_tag} {data['artist']} - {data['title']}"
+    total = data.get("total", 1)
+    if total and total > 1:
+        header += f" [{data.get('index', 0) + 1}/{total}]"
     try:
         stdscr.addnstr(0, 0, header.center(width), width - 1, curses.A_BOLD)
     except curses.error:
@@ -155,7 +158,7 @@ def draw_lyrics(stdscr, data, clock, status, auto_mode, status_note=""):
         f"Estado: {status or 'Sin reproductor'} | {position:5.1f}s | "
         f"Sync: {offset_str} (+/- ajustar, 0 reset)"
     )
-    controls_line = "S: buscar manual | A: modo auto | R: reiniciar a 0 | Q: salir"
+    controls_line = "S: buscar | A: auto | N/B: cambiar letra | R: reiniciar | Q: salir"
 
     try:
         stdscr.addnstr(height - 2, 2, info_line, width - 4)
@@ -166,7 +169,7 @@ def draw_lyrics(stdscr, data, clock, status, auto_mode, status_note=""):
     stdscr.refresh()
 
 
-def interface(stdscr, initial_data):
+def interface(stdscr, initial_data, initial_query=None):
     curses.curs_set(0)
     stdscr.timeout(POLL_INTERVAL)
 
@@ -176,6 +179,8 @@ def interface(stdscr, initial_data):
     last_track = None
     last_meta_check = 0.0
     status_note = ""
+    lyrics_index = initial_data.get("index", 0) if initial_data else 0
+    lyrics_query = initial_query
 
     if auto_mode:
         meta = get_metadata()
@@ -185,9 +190,11 @@ def interface(stdscr, initial_data):
             last_track = (raw_title, raw_artist)
             clean_t, clean_a = clean_metadata(raw_title, raw_artist)
             show_message(stdscr, f"Detectado: {clean_a} - {clean_t}...")
-            fetched, err, _, _ = fetch_auto_lyrics(raw_title, raw_artist)
+            fetched, err, used_t, used_a = fetch_auto_lyrics(raw_title, raw_artist)
+            lyrics_query = (used_t, used_a)
             if fetched:
                 data = fetched
+                lyrics_index = fetched.get("index", 0)
                 clock.on_track_change(get_status(), get_position())
             else:
                 data = {
@@ -196,12 +203,31 @@ def interface(stdscr, initial_data):
                     "duration": 0,
                     "lyrics": []
                 }
+                lyrics_index = 0
                 status_note = f"Sin letra en LRCLIB ({err})"
         else:
             auto_mode = False
-            data = search_song(stdscr)
+            data, q_t, q_a = search_song(stdscr)
             if data is None:
                 return
+            lyrics_query = (q_t, q_a)
+            lyrics_index = data.get("index", 0)
+
+    def change_lyrics(delta):
+        nonlocal data, lyrics_index, status_note
+        if not lyrics_query:
+            return
+        new_index = lyrics_index + delta
+        if new_index < 0:
+            return
+        fetched, err = get_lyrics(lyrics_query[0], lyrics_query[1], new_index)
+        if fetched is not None:
+            data = fetched
+            lyrics_index = new_index
+            status_note = ""
+            clock.on_track_change(status, player_pos)
+        else:
+            status_note = f"Sin otra letra ({err})"
 
     while True:
         now = time.time()
@@ -221,9 +247,11 @@ def interface(stdscr, initial_data):
                 clean_t, clean_a = clean_metadata(raw_title, raw_artist)
 
                 show_message(stdscr, f"Cambiando a: {clean_a} - {clean_t}...")
-                fetched, err, _, _ = fetch_auto_lyrics(raw_title, raw_artist)
+                fetched, err, used_t, used_a = fetch_auto_lyrics(raw_title, raw_artist)
+                lyrics_query = (used_t, used_a)
                 if fetched:
                     data = fetched
+                    lyrics_index = fetched.get("index", 0)
                 else:
                     data = {
                         "title": clean_t,
@@ -231,6 +259,7 @@ def interface(stdscr, initial_data):
                         "duration": 0,
                         "lyrics": []
                     }
+                    lyrics_index = 0
                     status_note = f"Sin letra en LRCLIB ({err})"
                 clock.on_track_change(status, player_pos)
 
@@ -247,18 +276,25 @@ def interface(stdscr, initial_data):
             clock.adjust_offset(-0.2)
         elif key == ord("0"):
             clock.reset_offset()
+        elif key in (ord("n"), ord("N")):
+            change_lyrics(1)
+        elif key in (ord("b"), ord("B")):
+            change_lyrics(-1)
         elif key in (ord("r"), ord("R")):
             clock.reset_to_zero(status)
         elif key in (ord("a"), ord("A")):
             auto_mode = True
             last_track = None
             last_meta_check = 0.0
+            lyrics_index = 0
             clock.reset_offset()
         elif key in (ord("s"), ord("S")):
-            new_data = search_song(stdscr)
+            new_data, q_t, q_a = search_song(stdscr)
             if new_data is not None:
                 auto_mode = False
                 data = new_data
+                lyrics_query = (q_t, q_a)
+                lyrics_index = new_data.get("index", 0)
                 status_note = ""
                 clock.reset_to_zero(status)
                 clock.reset_offset()
@@ -268,6 +304,7 @@ def main():
     locale.setlocale(locale.LC_ALL, "")
 
     data = None
+    initial_query = None
     if len(sys.argv) > 1:
         title = sys.argv[1]
         artist = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -275,9 +312,10 @@ def main():
         if data is None:
             print(f"[lyrics-ui] {error}", file=sys.stderr)
             return
+        initial_query = (title, artist)
 
     try:
-        curses.wrapper(interface, data)
+        curses.wrapper(interface, data, initial_query)
     except Exception:
         traceback.print_exc()
 

@@ -48,6 +48,8 @@ type LyricsOutput struct {
 	Lyrics       []LyricLine `json:"lyrics"`
 	PlainLyrics  string      `json:"plainLyrics"`
 	Instrumental bool        `json:"instrumental"`
+	Index        int         `json:"index"`
+	Total        int         `json:"total"`
 }
 
 func main() {
@@ -58,22 +60,31 @@ func main() {
 
 	if len(os.Args) < 3 {
 		log.Println("[WARN] Argumentos insuficientes")
-		fmt.Fprintf(os.Stderr, "Uso: %s \"titulo\" \"artista\"\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Uso: %s \"titulo\" \"artista\" [indice]\n", os.Args[0])
 		os.Exit(1)
 	}
 
 	title := os.Args[1]
 	artist := os.Args[2]
+	index := 0
+	if len(os.Args) > 3 {
+		parsed, err := strconv.Atoi(os.Args[3])
+		if err != nil || parsed < 0 {
+			log.Printf("[ERROR] Índice inválido: %s", os.Args[3])
+			os.Exit(1)
+		}
+		index = parsed
+	}
 
-	log.Printf("[INFO] Canción solicitada: %s - %s", artist, title)
+	log.Printf("[INFO] Canción solicitada: %s - %s (índice %d)", artist, title, index)
 
-	result, err := searchLRCLIB(title, artist)
+	result, total, err := searchLRCLIB(title, artist, index)
 	if err != nil {
 		log.Printf("[ERROR] Búsqueda fallida: %v", err)
 		os.Exit(1)
 	}
 
-	output := buildOutput(result)
+	output := buildOutput(result, index, total)
 
 	log.Println("[INFO] Generando JSON para el frontend")
 
@@ -85,7 +96,7 @@ func main() {
 	log.Println("[INFO] Datos enviados correctamente")
 }
 
-func searchLRCLIB(title, artist string) (*LRCLIBResult, error) {
+func searchLRCLIB(title, artist string, index int) (*LRCLIBResult, int, error) {
 	log.Printf("[DEBUG] Entrando en searchLRCLIB: %q - %q", artist, title)
 
 	params := url.Values{}
@@ -98,27 +109,32 @@ func searchLRCLIB(title, artist string) (*LRCLIBResult, error) {
 	body, err := requestLRCLIB(endpoint)
 	if err != nil {
 		log.Printf("[ERROR] searchLRCLIB: %v", err)
-		return nil, err
+		return nil, 0, err
 	}
 
 	var results []LRCLIBResult
 
 	if err := json.Unmarshal(body, &results); err != nil {
 		log.Printf("[ERROR] Error decodificando JSON: %v", err)
-		return nil, err
+		return nil, 0, err
 	}
 
 	log.Printf("[DEBUG] Resultados recibidos: %d", len(results))
 
 	if len(results) == 0 {
 		log.Println("[WARN] LRCLIB no encontró resultados")
-		return nil, fmt.Errorf("no se encontraron resultados")
+		return nil, 0, fmt.Errorf("no se encontraron resultados")
 	}
 
-	log.Printf("[INFO] Resultado seleccionado: %s - %s",
-		results[0].ArtistName, results[0].TrackName)
+	if index >= len(results) {
+		log.Printf("[WARN] Índice %d fuera de rango (%d resultados)", index, len(results))
+		return nil, len(results), fmt.Errorf("índice %d fuera de rango (%d resultados)", index, len(results))
+	}
 
-	return &results[0], nil
+	log.Printf("[INFO] Resultado seleccionado [%d/%d]: %s - %s",
+		index+1, len(results), results[index].ArtistName, results[index].TrackName)
+
+	return &results[index], len(results), nil
 }
 
 func requestLRCLIB(endpoint string) ([]byte, error) {
@@ -209,7 +225,7 @@ func parseLRC(raw string) []LyricLine {
 	return lines
 }
 
-func buildOutput(result *LRCLIBResult) LyricsOutput {
+func buildOutput(result *LRCLIBResult, index, total int) LyricsOutput {
 	log.Println("[DEBUG] Entrando en buildOutput")
 
 	output := LyricsOutput{
@@ -220,6 +236,8 @@ func buildOutput(result *LRCLIBResult) LyricsOutput {
 		Synced:       result.SyncedLyrics != "",
 		PlainLyrics:  result.PlainLyrics,
 		Instrumental: result.Instrumental,
+		Index:        index,
+		Total:        total,
 		Lyrics:       []LyricLine{},
 	}
 
