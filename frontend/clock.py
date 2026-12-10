@@ -30,55 +30,27 @@ class PlaybackClock:
         self.follow_player_pos = True
         self.last_player_pos = None
 
-    def sync_with_player(self, status, player_pos):
+    def sync_with_player(self, status, player_pos=None):
+        # El reloj es el unico que cuenta los segundos despues de que la
+        # cancion inicia (on_track_change siembra la posicion inicial).
+        # player_pos se ignora aca: Firefox lo reporta clavado en 0 y
+        # resincronizar contra el reproductor mandaba el reloj al segundo 0.
         now = time.time()
-        current = self.raw_position()
 
-        # 1. Principal: verificar si player_pos realmente está cambiando respecto al ciclo anterior
-        pos_changed = (
-            player_pos is not None
-            and self.last_player_pos is not None
-            and abs(player_pos - self.last_player_pos) > 0.05
-        )
-        if player_pos is not None:
-            self.last_player_pos = player_pos
+        if status == self.status:
+            return
 
-        # 2. Fallback: ignorar reportes congelados en 0.0 del navegador cuando la pista ya avanzó
-        is_stuck_zero = (
-            player_pos is not None
-            and player_pos <= 0.1
-            and current > 1.5
-            and self.status == "Playing"
-        )
-
-        # Solo resincronizar si el reproductor reportó un cambio real de posición
-        use_player_pos = (
-            self.follow_player_pos
-            and player_pos is not None
-            and pos_changed
-            and not is_stuck_zero
-        )
-
-        if use_player_pos:
-            if abs(player_pos - current) > 0.8 or self.status != status:
-                self.paused_position = player_pos
-                self.started_at = now - player_pos if status == "Playing" else None
-                self.status = status
-                return
-
-        if status != self.status:
-            if status == "Playing":
-                if self.paused_position == 0.0 and player_pos is not None and player_pos > 0.1:
-                    self.paused_position = player_pos
-                self.started_at = now - self.paused_position
-            elif status == "Paused":
-                if self.started_at is not None:
-                    self.paused_position = now - self.started_at
-            elif status == "Stopped":
-                self.started_at = None
-                self.paused_position = 0.0
-                self.last_player_pos = None
-            self.status = status
+        if status == "Playing":
+            self.started_at = now - self.paused_position
+        elif status == "Paused":
+            if self.started_at is not None:
+                self.paused_position = now - self.started_at
+            self.started_at = None
+        elif status == "Stopped":
+            self.started_at = None
+            self.paused_position = 0.0
+            self.last_player_pos = None
+        self.status = status
 
     def on_track_change(self, status, player_pos=None):
         self.follow_player_pos = True

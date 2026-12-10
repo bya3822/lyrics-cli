@@ -225,7 +225,8 @@ def interface(stdscr, initial_data, initial_query=None):
             data = fetched
             lyrics_index = new_index
             status_note = ""
-            clock.on_track_change(status, player_pos)
+            # el reloj sigue corriendo: no reiniciar la posicion al cambiar de letra
+            clock.reset_offset()
         else:
             status_note = f"Sin otra letra ({err})"
 
